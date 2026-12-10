@@ -323,8 +323,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 		@IEditorService editorService: IEditorService,
 		@IMenuService private readonly menuService: IMenuService,
 		@IKeybindingService private readonly keybindingService: IKeybindingService,
-		@IActionViewItemService private readonly actionViewItemService: IActionViewItemService,
-		@IProductService private readonly productService: IProductService
+		@IActionViewItemService private readonly actionViewItemService: IActionViewItemService
 	) {
 		super(id, { hasTitle: false }, themeService, storageService, layoutService);
 
@@ -513,7 +512,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 	private installBrand(): void {
 		const brand = append(this.leftContent, $('.wa-brand'));
 		const name = append(brand, $('span.wa-name'));
-		name.textContent = this.productService.nameShort;
+		name.textContent = this.instantiationService.invokeFunction(accessor => accessor.get(IProductService).nameShort);
 		append(brand, $('span.wa-sep'));
 		this.brandFolder = append(brand, $('span.wa-folder'));
 		const paint = () => {
