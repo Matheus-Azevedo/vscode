@@ -177,10 +177,10 @@
 	border: 1px solid var(--vscode-commandCenter-border);
 	overflow: hidden;
 	margin: 0 6px;
-	border-radius: var(--vscode-cornerRadius-medium);
+	border-radius: 6px;
 	height: 22px;
 	width: 38vw;
-	max-width: 600px;
+	max-width: 500px;
 }
 
 .monaco-workbench .part.titlebar > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center .action-item.command-center-quick-pick {
@@ -584,4 +584,37 @@
 .monaco-workbench .part.titlebar > .titlebar-container > .titlebar-right > .action-toolbar-container .monaco-action-bar .action-item.icon .badge.compact.progress-badge .badge-content::before {
 	width: 12px;
 	height: 12px;
+}
+
+.monaco-workbench .part.titlebar .wa-brand {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding-left: 14px;
+	font-size: 12px;
+	position: relative;
+	z-index: 1;
+	-webkit-app-region: no-drag;
+}
+
+.monaco-workbench .part.titlebar .wa-brand .wa-name {
+	flex: none;
+	font-weight: 600;
+	color: #e6e6e6;
+}
+
+.monaco-workbench .part.titlebar .wa-brand .wa-sep {
+	width: 1px;
+	height: 12px;
+	background: #6b6b6b;
+	flex: none;
+}
+
+.monaco-workbench .part.titlebar .wa-brand .wa-folder {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: #a6a6a6;
 }

@@ -471,7 +471,7 @@ export function getWindowControlsStyle(configurationService: IConfigurationServi
 	return WindowControlsStyle.NATIVE; // default to native on all OS
 }
 
-export const DEFAULT_CUSTOM_TITLEBAR_HEIGHT = 35; // includes space for command center
+export const DEFAULT_CUSTOM_TITLEBAR_HEIGHT = 38; // inclui o campo de busca do desenho
 
 /** Centers macOS traffic lights vertically, optionally keeping their horizontal inset independent of height. */
 export function getMacOSWindowControlsPosition(height: number, osVersion: string, horizontalInset?: number): IPoint | null {

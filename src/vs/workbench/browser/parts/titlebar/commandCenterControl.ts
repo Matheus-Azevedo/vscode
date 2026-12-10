@@ -221,7 +221,7 @@ class CommandCenterCenterViewItem extends BaseActionViewItem {
 						}
 
 						private _getLabel(): string {
-							return that._windowTitle.getCommandCenterLabel({ showFileName: that._editorGroupService.partOptions.showTabs === 'none' });
+							return localize('wa.searchFiles', "Pesquisar arquivos por nome");
 						}
 					});
 				}
