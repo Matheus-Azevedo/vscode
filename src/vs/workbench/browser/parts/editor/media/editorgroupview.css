@@ -301,3 +301,14 @@
 	width: 100%;
 	height: 100%;
 }
+
+/* O ícone da listagem fica no mesmo desenho dos outros da barra, sem o fundo de botão ligado. */
+.monaco-workbench .editor-actions .actions-container.highlight-toggled .action-label.codicon-layout-sidebar-left.checked,
+.monaco-workbench .editor-group-container-toolbar .actions-container.highlight-toggled .action-label.codicon-layout-sidebar-left.checked {
+	background: transparent !important;
+}
+
+.monaco-workbench .editor-actions .actions-container.highlight-toggled .action-item:hover > .action-label.codicon-layout-sidebar-left.checked,
+.monaco-workbench .editor-group-container-toolbar .actions-container.highlight-toggled .action-item:hover > .action-label.codicon-layout-sidebar-left.checked {
+	background-color: var(--vscode-toolbar-hoverBackground) !important;
+}

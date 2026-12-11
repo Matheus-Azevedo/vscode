@@ -3,7 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { mainWindow } from '../../../../base/browser/window.js';
+import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { localize, localize2 } from '../../../../nls.js';
+import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
@@ -28,6 +33,11 @@ const RAIL = [
 	'workbench.view.extension.wa-configuracoes',
 ];
 const TREE_WIDTH = 188;
+/** A listagem de Arquivos está recolhida. Os outros painéis da faixa não usam isso. */
+let filesTreeHidden = false;
+/** Verdadeiro enquanto a listagem de Arquivos está na tela. O ícone da barra do editor lê isso. */
+const FilesTreeVisible = new RawContextKey<boolean>('workspaceAgent.filesTreeVisible', true);
+let toggleFilesTree: (() => void) | undefined;
 const ACTIVITY_PINS = 'workbench.activity.pinnedViewlets2';
 const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
 
@@ -47,8 +57,12 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		@IConfigurationService private readonly configuration: IConfigurationService,
 		@IEditorService private readonly editors: IEditorService,
 		@IStorageService private readonly storage: IStorageService,
+		@IContextKeyService contextKeyService: IContextKeyService,
 	) {
 		super();
+		this.filesTreeVisible = FilesTreeVisible.bindTo(contextKeyService);
+		toggleFilesTree = () => this.toggleFilesTree();
+		this._register({ dispose: () => { toggleFilesTree = undefined; } });
 		this._register(this.panes.onDidPaneCompositeOpen(event => this.onOpen(event.composite.getId(), event.viewContainerLocation)));
 		this._register(this.layout.onDidChangePartVisibility(event => {
 			if (event.partId === Parts.AUXILIARYBAR_PART && !event.visible) {
@@ -87,7 +101,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.layout.setPartHidden(true, Parts.CHAT_PART);
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
 		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
-		this.layout.setPartHidden(false, Parts.SIDEBAR_PART);
+		this.layout.setPartHidden(filesTreeHidden, Parts.SIDEBAR_PART);
 		this.layout.setPartHidden(false, Parts.EDITOR_PART);
 		for (const id of RAIL) {
 			const container = this.views.getViewContainerById(id);
@@ -101,6 +115,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		void this.panes.openPaneComposite(FILES, ViewContainerLocation.Sidebar, false);
 		void this.closeWelcome();
 		this.balance(true);
+		this.filesTreeVisible.set(!filesTreeHidden);
 	}
 
 	private onOpen(id: string, location: ViewContainerLocation): void {
@@ -119,10 +134,29 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		}
 		const files = id === FILES;
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
-		this.layout.setPartHidden(false, Parts.SIDEBAR_PART);
+		this.layout.setPartHidden(files && filesTreeHidden, Parts.SIDEBAR_PART);
 		this.layout.setPartHidden(!files, Parts.EDITOR_PART);
 		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
 		this.balance(files);
+		this.filesTreeVisible.set(!filesTreeHidden);
+	}
+
+	private readonly filesTreeVisible: IContextKey<boolean>;
+
+	/** Esconde a listagem de Arquivos e, no clique seguinte, devolve ela com a mesma largura. */
+	private toggleFilesTree(): void {
+		if (!this.layout.isVisible(Parts.EDITOR_PART, mainWindow)) {
+			return;
+		}
+		const hide = this.layout.isVisible(Parts.SIDEBAR_PART);
+		filesTreeHidden = hide;
+		this.filesTreeVisible.set(!hide);
+		this.layout.setPartHidden(hide, Parts.SIDEBAR_PART);
+		if (!hide) {
+			const side = this.layout.getSize(Parts.SIDEBAR_PART);
+			this.layout.setSize(Parts.SIDEBAR_PART, { width: TREE_WIDTH, height: side.height });
+			this.balance(true);
+		}
 	}
 
 	private balance(files: boolean): void {
@@ -198,3 +232,32 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 }
 
 registerWorkbenchContribution2(WorkspaceAgentShellContribution.ID, WorkspaceAgentShellContribution, WorkbenchPhase.AfterRestored);
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: 'workspaceAgent.toggleFilesTree',
+			title: localize2('showFilesTree', 'Mostrar a listagem de arquivos'),
+			icon: Codicon.layoutSidebarLeft,
+			f1: false,
+			toggled: {
+				condition: FilesTreeVisible,
+				icon: Codicon.layoutSidebarLeft,
+				title: localize('hideFilesTree', 'Esconder a listagem de arquivos'),
+			},
+			menu: [{
+				id: MenuId.EditorTitle,
+				group: 'navigation',
+				order: 1,
+			}, {
+				id: MenuId.EmptyEditorGroup,
+				group: 'navigation',
+				order: 1,
+			}],
+		});
+	}
+
+	run(): void {
+		toggleFilesTree?.();
+	}
+});
