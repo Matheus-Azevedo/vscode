@@ -282,6 +282,7 @@ import './contrib/quickaccess/browser/quickAccess.contribution.js';
 
 // Explorer
 import './contrib/files/browser/explorerViewlet.js';
+import './contrib/workspaceAgent/browser/shell.contribution.js';
 import './contrib/files/browser/fileActions.contribution.js';
 import './contrib/files/browser/files.contribution.js';
 

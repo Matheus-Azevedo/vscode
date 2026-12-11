@@ -72,6 +72,12 @@
 	align-items: center;
 }
 
+.monaco-workbench .part.titlebar .center-adjacent-toolbar-container,
+.monaco-workbench .part.titlebar .update-toolbar-container,
+.monaco-workbench .part.titlebar .action-toolbar-container {
+	display: none;
+}
+
 .monaco-workbench .part.titlebar > .titlebar-container.has-center > .titlebar-left {
 	order: 0;
 	width: 20%;

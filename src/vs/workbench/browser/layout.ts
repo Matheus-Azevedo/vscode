@@ -2413,7 +2413,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 		// The editor and panel cannot be hidden at the same time
 		// unless we have a maximized auxiliary bar or a chat part shows
-		if (hidden && !this.isVisible(Parts.PANEL_PART) && !this.isAuxiliaryBarMaximized() && !this.isVisible(Parts.CHAT_PART)) {
+		// A metade do chat, na barra auxiliar, segura a janela quando a outra metade esconde o editor.
+		if (hidden && !this.isVisible(Parts.PANEL_PART) && !this.isAuxiliaryBarMaximized() && !this.isVisible(Parts.CHAT_PART) && !this.isVisible(Parts.AUXILIARYBAR_PART)) {
 			this.setPanelHidden(false, true);
 		}
 	}

@@ -58,7 +58,24 @@
 }
 
 .monaco-workbench .activitybar > .content > .composite-bar {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
 	margin-bottom: auto;
+}
+
+.monaco-workbench .activitybar > .content .monaco-action-bar {
+	flex: 1;
+}
+
+.monaco-workbench .activitybar > .content .monaco-action-bar .actions-container {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.monaco-workbench .activitybar > .content .monaco-action-bar .actions-container > .action-item:last-child {
+	margin-top: auto;
 }
 
 /** Menu Bar */

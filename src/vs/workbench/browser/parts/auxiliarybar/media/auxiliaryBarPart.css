@@ -107,6 +107,12 @@
 	outline: var(--vscode-contrastActiveBorder, unset) dashed 1px !important;
 }
 
+/* O chat fica. Estes botões escondem ou cobrem a outra metade. */
+.monaco-workbench .part.auxiliarybar > .title .title-actions,
+.monaco-workbench .part.auxiliarybar > .composite.title > .title-actions {
+	display: none;
+}
+
 .monaco-workbench .auxiliarybar.part.pane-composite-part > .composite.title > .title-actions {
 	flex: 1;
 }

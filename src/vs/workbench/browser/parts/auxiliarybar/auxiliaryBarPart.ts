@@ -60,9 +60,9 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 	static readonly placeholdeViewContainersKey = 'workbench.auxiliarybar.placeholderPanels';
 	static readonly viewContainersWorkspaceStateKey = 'workbench.auxiliarybar.viewContainersWorkspaceState';
 
-	// Use the side bar dimensions
-	override readonly minimumWidth: number = 170;
-	override readonly maximumWidth: number = Number.POSITIVE_INFINITY;
+	// A metade do chat fica na mesma largura da outra metade. O divisor não arrasta.
+	override get minimumWidth(): number { return this.halfWidth(); }
+	override get maximumWidth(): number { return this.halfWidth(); }
 	override readonly minimumHeight: number = 0;
 	override readonly maximumHeight: number = Number.POSITIVE_INFINITY;
 
@@ -73,18 +73,15 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 	}
 
 	get preferredWidth(): number | undefined {
-		const activeComposite = this.getActivePaneComposite();
+		return this.halfWidth();
+	}
 
-		if (!activeComposite) {
-			return undefined;
+	private halfWidth(): number {
+		const total = this.layoutService.mainContainerDimension.width;
+		if (total <= 48) {
+			return 280;
 		}
-
-		const width = activeComposite.getOptimalWidth();
-		if (typeof width !== 'number') {
-			return undefined;
-		}
-
-		return Math.max(width, 300);
+		return Math.max(280, Math.round((total - 48) / 2));
 	}
 
 	readonly priority = LayoutPriority.Low;
