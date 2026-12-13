@@ -3,12 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { createStyleSheet } from '../../../../base/browser/domStylesheets.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
-import { localize, localize2 } from '../../../../nls.js';
+import { localize2 } from '../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js';
-import { IContextKey, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
@@ -18,36 +18,49 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 import { IExtensionService } from '../../../services/extensions/common/extensions.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
+import { IStatusbarService } from '../../../services/statusbar/browser/statusbar.js';
 import { IViewDescriptorService } from '../../../common/views.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 
 const FILES = 'workbench.view.explorer';
+const SCM = 'workbench.view.scm';
+const VIEWER = 'workbench.view.extension.wa-visualizador';
 const TERMINAL = 'terminal';
 const PROBLEMS = 'workbench.panel.markers';
 const CHAT = 'workbench.view.extension.wa-chat';
 const RAIL = [
 	FILES,
-	'workbench.view.extension.wa-worktree',
+	VIEWER,
+	SCM,
 	TERMINAL,
 	'workbench.view.extension.wa-logs',
 	'workbench.view.extension.wa-extensoes',
 	'workbench.view.extension.wa-configuracoes',
 ];
-const TREE_WIDTH = 188;
-/** A listagem de Arquivos está recolhida. Os outros painéis da faixa não usam isso. */
-let filesTreeHidden = false;
-/** Verdadeiro enquanto a listagem de Arquivos está na tela. O ícone da barra do editor lê isso. */
-const FilesTreeVisible = new RawContextKey<boolean>('workspaceAgent.filesTreeVisible', true);
-let toggleFilesTree: (() => void) | undefined;
+/** Painéis da faixa que trazem o próprio título dentro da página, como no desenho. */
+const UNTITLED = new Set(RAIL.filter(id => id.startsWith('workbench.view.extension.wa-')));
+/** Arquivos mostra só a árvore. */
+const FILES_HIDDEN_VIEWS = ['outline', 'timeline'];
+/** A barra azul do desenho tem checkout, problemas, linha, recuo, codificação, fim de linha e linguagem. */
+const STATUS_HIDDEN = ['status.host', 'chat.statusBarEntry', 'status.windowZoom', 'status.notifications'];
+/** O Visualizador esconde a barra lateral, e a faixa apaga o ícone do painel fechado. */
+const VIEWER_ICON = '.part.activitybar .action-item:has(> .action-label.codicon-preview)';
+const ZOOM_KEY = 'workspaceAgent.windowZoomTenths';
+const ZOOM_BASE_KEY = 'workspaceAgent.windowBase';
 const ACTIVITY_PINS = 'workbench.activity.pinnedViewlets2';
 const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
 
 /**
  * A faixa e as duas metades de `docs/design/editor.html`.
- * O chat fica na barra auxiliar. A outra metade troca.
+ * O chat fica na barra auxiliar. A outra metade mostra um painel inteiro por vez.
+ * Arquivos e Source Control não dividem a metade com o editor: abrir um arquivo leva ao Visualizador.
  */
 export class WorkspaceAgentShellContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.workspaceAgentShell';
+
+	private ready = false;
 
 	constructor(
 		@IExtensionService extensionService: IExtensionService,
@@ -57,13 +70,21 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		@IConfigurationService private readonly configuration: IConfigurationService,
 		@IEditorService private readonly editors: IEditorService,
 		@IStorageService private readonly storage: IStorageService,
-		@IContextKeyService contextKeyService: IContextKeyService,
+		@IStatusbarService private readonly statusbar: IStatusbarService,
 	) {
 		super();
-		this.filesTreeVisible = FilesTreeVisible.bindTo(contextKeyService);
-		toggleFilesTree = () => this.toggleFilesTree();
-		this._register({ dispose: () => { toggleFilesTree = undefined; } });
+		const style = createStyleSheet();
+		style.textContent = [
+			'.monaco-workbench .part.auxiliarybar > .title { display: none; }',
+			'.monaco-workbench .part.sidebar.wa-untitled > .title { display: none; }',
+		].join('\n');
+		this._register({ dispose: () => style.remove() });
 		this._register(this.panes.onDidPaneCompositeOpen(event => this.onOpen(event.composite.getId(), event.viewContainerLocation)));
+		this._register(this.editors.onWillOpenEditor(event => {
+			if (this.ready && event.editor.typeId !== gettingStartedInputTypeId) {
+				this.showViewer();
+			}
+		}));
 		this._register(this.layout.onDidChangePartVisibility(event => {
 			if (event.partId === Parts.AUXILIARYBAR_PART && !event.visible) {
 				this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
@@ -92,17 +113,16 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		void this.configuration.updateValue('workbench.experimental.modernUI', false);
 		void this.configuration.updateValue('workbench.startupEditor', 'none');
 		void this.configuration.updateValue('workbench.welcomePage.experimentalOnboarding', false);
+		void this.configuration.updateValue('chat.agentsControl.enabled', 'hidden');
 
 		const terminal = this.views.getViewContainerById(TERMINAL);
 		if (terminal && this.views.getViewContainerLocation(terminal) !== ViewContainerLocation.Sidebar) {
-			this.views.moveViewContainerToLocation(terminal, ViewContainerLocation.Sidebar, 2, 'workspace-agent');
+			this.views.moveViewContainerToLocation(terminal, ViewContainerLocation.Sidebar, 3, 'workspace-agent');
 		}
 
 		this.layout.setPartHidden(true, Parts.CHAT_PART);
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
 		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
-		this.layout.setPartHidden(filesTreeHidden, Parts.SIDEBAR_PART);
-		this.layout.setPartHidden(false, Parts.EDITOR_PART);
 		for (const id of RAIL) {
 			const container = this.views.getViewContainerById(id);
 			if (container && this.views.getViewContainerLocation(container) !== ViewContainerLocation.Sidebar) {
@@ -110,70 +130,104 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			}
 		}
 		this.pinRail();
+		this.trimFiles();
+		this.trimStatus();
 
 		void this.panes.openPaneComposite(CHAT, ViewContainerLocation.AuxiliaryBar, false);
 		void this.panes.openPaneComposite(FILES, ViewContainerLocation.Sidebar, false);
+		this.showPane(FILES);
 		void this.closeWelcome();
-		this.balance(true);
-		this.filesTreeVisible.set(!filesTreeHidden);
+		this.ready = true;
+	}
+
+	private trimFiles(): void {
+		const explorer = this.views.getViewContainerById(FILES);
+		if (!explorer) {
+			return;
+		}
+		const model = this.views.getViewContainerModel(explorer);
+		for (const id of FILES_HIDDEN_VIEWS) {
+			if (model.isVisible(id)) {
+				model.setVisible(id, false);
+			}
+		}
+	}
+
+	private trimStatus(): void {
+		for (const id of STATUS_HIDDEN) {
+			if (this.statusbar.isEntryVisible(id)) {
+				this.statusbar.updateEntryVisibility(id, false);
+			}
+		}
+	}
+
+	/** Nos painéis com título na página, o título da faixa some e o conteúdo ocupa a altura toda. */
+	private markTitle(id: string | undefined): void {
+		this.layout.getContainer(mainWindow, Parts.SIDEBAR_PART)?.classList.toggle('wa-untitled', !!id && UNTITLED.has(id));
+	}
+
+	private markViewer(on: boolean): void {
+		mainWindow.document.querySelector(VIEWER_ICON)?.classList.toggle('checked', on);
 	}
 
 	private onOpen(id: string, location: ViewContainerLocation): void {
 		if (location === ViewContainerLocation.AuxiliaryBar) {
 			return;
 		}
-		if (location === ViewContainerLocation.Panel && id === PROBLEMS) {
-			this.layout.setPartHidden(true, Parts.SIDEBAR_PART);
-			this.layout.setPartHidden(true, Parts.EDITOR_PART);
-			this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
-			this.balance(false);
+		if (location === ViewContainerLocation.Sidebar) {
+			this.markTitle(id);
+		}
+		if (id === PROBLEMS) {
+			const container = this.views.getViewContainerById(PROBLEMS);
+			if (container && this.views.getViewContainerLocation(container) !== ViewContainerLocation.Sidebar) {
+				this.views.moveViewContainerToLocation(container, ViewContainerLocation.Sidebar, undefined, 'workspace-agent');
+			}
+			if (location !== ViewContainerLocation.Sidebar) {
+				void this.panes.openPaneComposite(PROBLEMS, ViewContainerLocation.Sidebar, true);
+			}
+			this.showPane(PROBLEMS);
 			return;
 		}
 		if (location !== ViewContainerLocation.Sidebar || !RAIL.includes(id)) {
 			return;
 		}
-		const files = id === FILES;
-		this.layout.setPartHidden(true, Parts.PANEL_PART);
-		this.layout.setPartHidden(files && filesTreeHidden, Parts.SIDEBAR_PART);
-		this.layout.setPartHidden(!files, Parts.EDITOR_PART);
-		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
-		this.balance(files);
-		this.filesTreeVisible.set(!filesTreeHidden);
+		this.showPane(id);
 	}
 
-	private readonly filesTreeVisible: IContextKey<boolean>;
+	/** O Visualizador mostra só o editor. Os outros painéis mostram só a barra lateral. */
+	private showPane(id: string): void {
+		const viewer = id === VIEWER;
+		this.layout.setPartHidden(true, Parts.PANEL_PART);
+		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
+		this.layout.setPartHidden(!viewer, Parts.EDITOR_PART);
+		this.layout.setPartHidden(viewer, Parts.SIDEBAR_PART);
+		this.markViewer(viewer);
+		this.balance();
+	}
 
-	/** Esconde a listagem de Arquivos e, no clique seguinte, devolve ela com a mesma largura. */
-	private toggleFilesTree(): void {
-		if (!this.layout.isVisible(Parts.EDITOR_PART, mainWindow)) {
+	private showViewer(): void {
+		if (this.layout.isVisible(Parts.EDITOR_PART, mainWindow) && !this.layout.isVisible(Parts.SIDEBAR_PART)) {
 			return;
 		}
-		const hide = this.layout.isVisible(Parts.SIDEBAR_PART);
-		filesTreeHidden = hide;
-		this.filesTreeVisible.set(!hide);
-		this.layout.setPartHidden(hide, Parts.SIDEBAR_PART);
-		if (!hide) {
-			const side = this.layout.getSize(Parts.SIDEBAR_PART);
-			this.layout.setSize(Parts.SIDEBAR_PART, { width: TREE_WIDTH, height: side.height });
-			this.balance(true);
-		}
+		void this.panes.openPaneComposite(VIEWER, ViewContainerLocation.Sidebar, false);
 	}
 
-	private balance(files: boolean): void {
+	/** O chat fica com metade. A barra lateral ou o editor, o que estiver na tela, fica com a outra. */
+	private balance(): void {
+		const sideOn = this.layout.isVisible(Parts.SIDEBAR_PART);
+		const editorOn = this.layout.isVisible(Parts.EDITOR_PART, mainWindow);
 		const side = this.layout.getSize(Parts.SIDEBAR_PART);
 		const editor = this.layout.getSize(Parts.EDITOR_PART);
 		const auxiliary = this.layout.getSize(Parts.AUXILIARYBAR_PART);
-		const sum = side.width + editor.width + auxiliary.width;
+		const sum = auxiliary.width + (sideOn ? side.width : 0) + (editorOn ? editor.width : 0);
 		if (sum <= 0) {
 			return;
 		}
 		const half = Math.max(280, Math.round(sum / 2));
 		this.layout.setSize(Parts.AUXILIARYBAR_PART, { width: half, height: auxiliary.height });
-		if (!this.layout.isVisible(Parts.SIDEBAR_PART)) {
-			return;
+		if (sideOn && !editorOn) {
+			this.layout.setSize(Parts.SIDEBAR_PART, { width: sum - half, height: side.height });
 		}
-		const tree = files ? TREE_WIDTH : Math.max(TREE_WIDTH, sum - half);
-		this.layout.setSize(Parts.SIDEBAR_PART, { width: tree, height: side.height });
 	}
 
 	/**
@@ -236,28 +290,62 @@ registerWorkbenchContribution2(WorkspaceAgentShellContribution.ID, WorkspaceAgen
 registerAction2(class extends Action2 {
 	constructor() {
 		super({
-			id: 'workspaceAgent.toggleFilesTree',
-			title: localize2('showFilesTree', 'Mostrar a listagem de arquivos'),
-			icon: Codicon.layoutSidebarLeft,
+			id: 'workspaceAgent.openChanges',
+			title: localize2('openChanges', 'Open Changes'),
+			icon: Codicon.diff,
 			f1: false,
-			toggled: {
-				condition: FilesTreeVisible,
-				icon: Codicon.layoutSidebarLeft,
-				title: localize('hideFilesTree', 'Esconder a listagem de arquivos'),
-			},
 			menu: [{
 				id: MenuId.EditorTitle,
 				group: 'navigation',
-				order: 1,
+				order: 2,
 			}, {
 				id: MenuId.EmptyEditorGroup,
 				group: 'navigation',
-				order: 1,
+				order: 2,
 			}],
 		});
 	}
 
-	run(): void {
-		toggleFilesTree?.();
+	run(accessor: ServicesAccessor): void {
+		void accessor.get(ICommandService).executeCommand('workbench.view.scm');
+	}
+});
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: 'workspaceAgent.applyZoom',
+			title: localize2('applyZoom', 'Tamanho da janela'),
+			f1: false,
+		});
+	}
+
+	run(accessor: ServicesAccessor, key?: string): void {
+		const storage = accessor.get(IStorageService);
+		const direction = key === '-' || key === '0' || key === '+' ? key : '+';
+		let tenths = storage.getNumber(ZOOM_KEY, StorageScope.PROFILE, 10);
+		const raw = storage.get(ZOOM_BASE_KEY, StorageScope.PROFILE);
+		let base: { width: number; height: number };
+		try {
+			const parsed = JSON.parse(raw || '');
+			base = parsed && parsed.width > 0 && parsed.height > 0
+				? parsed
+				: { width: mainWindow.outerWidth, height: mainWindow.outerHeight };
+		} catch {
+			base = { width: mainWindow.outerWidth, height: mainWindow.outerHeight };
+		}
+		if (!raw) {
+			storage.store(ZOOM_BASE_KEY, JSON.stringify(base), StorageScope.PROFILE, StorageTarget.USER);
+		}
+		if (direction === '0') {
+			tenths = 10;
+		} else if (direction === '-') {
+			tenths = Math.max(5, tenths - 1);
+		} else {
+			tenths = Math.min(20, tenths + 1);
+		}
+		const factor = tenths / 10;
+		mainWindow.resizeTo(Math.round(base.width * factor), Math.round(base.height * factor));
+		storage.store(ZOOM_KEY, tenths, StorageScope.PROFILE, StorageTarget.USER);
 	}
 });
