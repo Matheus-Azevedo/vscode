@@ -45,7 +45,10 @@ export class SidebarPart extends AbstractPaneCompositePart {
 
 	//#region IView
 
-	readonly minimumWidth: number = 170;
+	/** No Visualizador com faixa no topo, a sidebar vira só a faixa (largura 0 no grid; CSS cobre o topo). */
+	get minimumWidth(): number {
+		return this.getContainer()?.classList.contains('wa-viewer-rail') ? 0 : 170;
+	}
 	readonly maximumWidth: number = Number.POSITIVE_INFINITY;
 	readonly minimumHeight: number = 0;
 	readonly maximumHeight: number = Number.POSITIVE_INFINITY;

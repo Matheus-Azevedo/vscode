@@ -78,10 +78,13 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 
 	private halfWidth(): number {
 		const total = this.layoutService.mainContainerDimension.width;
-		if (total <= 48) {
+		// Com a faixa no topo/baixo, a rail vertical some: a linha de conteúdo é a janela inteira.
+		const activityBar = this.configurationService.getValue<ActivityBarPosition>(LayoutSettings.ACTIVITY_BAR_LOCATION);
+		const railPx = activityBar === ActivityBarPosition.DEFAULT ? 48 : 0;
+		if (total <= railPx) {
 			return 280;
 		}
-		return Math.max(280, Math.round((total - 48) / 2));
+		return Math.max(280, Math.round((total - railPx) / 2));
 	}
 
 	readonly priority = LayoutPriority.Low;
@@ -356,18 +359,8 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 	}
 
 	protected shouldShowCompositeBar(): boolean {
-		if (this.configuration.position === ActivityBarPosition.HIDDEN) {
-			return false;
-		}
-
-		// Auto-hide applies irrespective of the activity bar location
-		// (including the default one) when there is only one visible view container.
-		const autoHide = this.configurationService.getValue<boolean>(LayoutSettings.ACTIVITY_BAR_AUTO_HIDE);
-		if (autoHide && this.visibleViewContainersTracker.visibleCount <= 1) {
-			return false;
-		}
-
-		return true;
+		// workspace-agent: o chat fica sozinho à direita; a faixa de ícones é só na metade esquerda.
+		return false;
 	}
 
 	protected getCompositeBarPosition(): CompositeBarPosition {

@@ -44,16 +44,20 @@ const UNTITLED = new Set(RAIL.filter(id => id.startsWith('workbench.view.extensi
 const FILES_HIDDEN_VIEWS = ['outline', 'timeline'];
 /** A barra azul do desenho tem checkout, problemas, linha, recuo, codificação, fim de linha e linguagem. */
 const STATUS_HIDDEN = ['status.host', 'chat.statusBarEntry', 'status.windowZoom', 'status.notifications'];
-/** O Visualizador esconde a barra lateral, e a faixa apaga o ícone do painel fechado. */
-const VIEWER_ICON = '.part.activitybar .action-item:has(> .action-label.codicon-preview)';
-const ZOOM_KEY = 'workspaceAgent.windowZoomTenths';
-const ZOOM_BASE_KEY = 'workspaceAgent.windowBase';
+/** Ícone do Visualizador na faixa (topo da sidebar ou rail vertical legado). */
+const VIEWER_ICON = [
+	'.part.sidebar .composite-bar .action-item:has(> .action-label.codicon-preview)',
+	'.part.activitybar .action-item:has(> .action-label.codicon-preview)',
+].join(', ');
 const ACTIVITY_PINS = 'workbench.activity.pinnedViewlets2';
 const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
+/** Altura da faixa horizontal de ícones no topo da metade esquerda. */
+const RAIL_TOP_PX = 35;
 
 /**
  * A faixa e as duas metades de `docs/design/editor.html`.
  * O chat fica na barra auxiliar. A outra metade mostra um painel inteiro por vez.
+ * A faixa de ícones fica no topo da metade esquerda (como no Cursor).
  * Arquivos e Source Control não dividem a metade com o editor: abrir um arquivo leva ao Visualizador.
  */
 export class WorkspaceAgentShellContribution extends Disposable implements IWorkbenchContribution {
@@ -75,10 +79,45 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		super();
 		const style = createStyleSheet();
 		style.textContent = [
+			/* Cobre o flash do layout padrão até o shell dividido estar pronto. */
+			'html.wa-booting { background-color: #1e1e1e; }',
+			'html.wa-booting .monaco-workbench { opacity: 0 !important; }',
 			'.monaco-workbench .part.auxiliarybar > .title { display: none; }',
+			'.monaco-workbench .part.auxiliarybar > .header { display: none; }',
 			'.monaco-workbench .part.sidebar.wa-untitled > .title { display: none; }',
+			/* Ícones da faixa centralizados na metade esquerda. */
+			'.monaco-workbench .part.sidebar > .header { display: flex; justify-content: center; }',
+			'.monaco-workbench .part.sidebar > .header > .composite-bar-container { flex: 0 1 auto; justify-content: center; }',
+			'.monaco-workbench .part.sidebar > .header .composite-bar .monaco-action-bar { width: 100%; }',
+			'.monaco-workbench .part.sidebar > .header .composite-bar .monaco-action-bar .actions-container { justify-content: center; }',
+			/* Visualizador: faixa fixa alinhada ao editor (coords da viewport). */
+			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail {`,
+			`\tposition: fixed !important;`,
+			`\ttop: var(--wa-rail-top, 0px) !important;`,
+			`\tleft: var(--wa-rail-left, 0px) !important;`,
+			`\twidth: var(--wa-left-px, 50%) !important;`,
+			`\theight: ${RAIL_TOP_PX}px !important;`,
+			`\tmin-width: 0 !important;`,
+			`\tz-index: 30;`,
+			`\toverflow: hidden;`,
+			`\tbackground-color: var(--vscode-activityBarTop-background, var(--vscode-sideBar-background));`,
+			`}`,
+			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .content { display: none !important; }`,
+			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .title { display: none !important; }`,
+			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .header {`,
+			`\theight: ${RAIL_TOP_PX}px !important;`,
+			`\tmin-height: ${RAIL_TOP_PX}px !important;`,
+			`\tborder-bottom: none !important;`,
+			`}`,
+			/* Empurra o conteúdo do editor, sem mexer no retângulo do part no grid. */
+			`.monaco-workbench.wa-viewer .part.editor > .content {`,
+			`\tpadding-top: ${RAIL_TOP_PX}px !important;`,
+			`\tbox-sizing: border-box !important;`,
+			`}`,
 		].join('\n');
 		this._register({ dispose: () => style.remove() });
+		this.beginBootCover();
+		this.applySettings();
 		this._register(this.panes.onDidPaneCompositeOpen(event => this.onOpen(event.composite.getId(), event.viewContainerLocation)));
 		this._register(this.editors.onWillOpenEditor(event => {
 			if (this.ready && event.editor.typeId !== gettingStartedInputTypeId) {
@@ -98,22 +137,50 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 				this.layout.setAuxiliaryBarMaximized(false);
 			}
 		}));
-		// Os layouts nomeados devolvem a faixa ao perfil depois de restaurar. A faixa escreve de novo
-		// quando esse passo já passou, senão a lista volta a ter Busca, Controle de código e Depuração.
-		void Promise.all([
-			this.layout.whenRestored,
-			extensionService.whenInstalledExtensionsRegistered(),
-		]).then(() => {
-			setTimeout(() => this.arrange(), 0);
-			setTimeout(() => this.arrange(), 300);
-		});
+		this._register(this.layout.onDidLayoutMainContainer(() => {
+			this.balance();
+			if (this.layout.getContainer(mainWindow)?.classList.contains('wa-viewer')) {
+				this.placeRail();
+			}
+		}));
+		void this.boot(extensionService);
 	}
 
-	private arrange(): void {
+	/** Settings cedo (antes do restore) + splash até o layout dividido existir; sem setTimeout artificial. */
+	private async boot(extensionService: IExtensionService): Promise<void> {
+		try {
+			this.applySettings();
+			await this.layout.whenRestored;
+			this.applySettings();
+			await extensionService.whenInstalledExtensionsRegistered();
+			this.arrange();
+			// Um frame depois: layouts nomeados às vezes reescrevem a faixa no restore.
+			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => resolve()));
+			this.pinRail();
+			this.balance();
+		} finally {
+			this.endBootCover();
+		}
+	}
+
+	private beginBootCover(): void {
+		mainWindow.document.documentElement.classList.add('wa-booting');
+	}
+
+	private endBootCover(): void {
+		mainWindow.document.documentElement.classList.remove('wa-booting');
+	}
+
+	private applySettings(): void {
 		void this.configuration.updateValue('workbench.experimental.modernUI', false);
+		void this.configuration.updateValue('workbench.activityBar.location', 'top');
 		void this.configuration.updateValue('workbench.startupEditor', 'none');
 		void this.configuration.updateValue('workbench.welcomePage.experimentalOnboarding', false);
 		void this.configuration.updateValue('chat.agentsControl.enabled', 'hidden');
+	}
+
+	private arrange(): void {
+		this.applySettings();
 
 		const terminal = this.views.getViewContainerById(TERMINAL);
 		if (terminal && this.views.getViewContainerLocation(terminal) !== ViewContainerLocation.Sidebar) {
@@ -194,79 +261,214 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.showPane(id);
 	}
 
-	/** O Visualizador mostra só o editor. Os outros painéis mostram só a barra lateral. */
+	/**
+	 * Painéis: só a sidebar (com faixa no topo). Visualizador: editor + faixa overlay
+	 * (sidebar fica visível só como rail, para os ícones não sumirem).
+	 */
 	private showPane(id: string): void {
 		const viewer = id === VIEWER;
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
 		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
 		this.layout.setPartHidden(!viewer, Parts.EDITOR_PART);
-		this.layout.setPartHidden(viewer, Parts.SIDEBAR_PART);
+		this.layout.setPartHidden(false, Parts.SIDEBAR_PART);
 		this.markViewer(viewer);
+		this.markViewerRail(viewer);
 		this.balance();
 	}
 
 	private showViewer(): void {
-		if (this.layout.isVisible(Parts.EDITOR_PART, mainWindow) && !this.layout.isVisible(Parts.SIDEBAR_PART)) {
+		if (
+			this.layout.isVisible(Parts.EDITOR_PART, mainWindow)
+			&& this.layout.getContainer(mainWindow)?.classList.contains('wa-viewer')
+		) {
 			return;
 		}
 		void this.panes.openPaneComposite(VIEWER, ViewContainerLocation.Sidebar, false);
 	}
 
-	/** O chat fica com metade. A barra lateral ou o editor, o que estiver na tela, fica com a outra. */
+	/** O chat fica com metade da linha de conteúdo. A esquerda (sidebar ou editor) fica com a outra. */
 	private balance(): void {
 		const sideOn = this.layout.isVisible(Parts.SIDEBAR_PART);
 		const editorOn = this.layout.isVisible(Parts.EDITOR_PART, mainWindow);
 		const side = this.layout.getSize(Parts.SIDEBAR_PART);
 		const editor = this.layout.getSize(Parts.EDITOR_PART);
 		const auxiliary = this.layout.getSize(Parts.AUXILIARYBAR_PART);
-		const sum = auxiliary.width + (sideOn ? side.width : 0) + (editorOn ? editor.width : 0);
-		if (sum <= 0) {
+		const stacked = sideOn && editorOn;
+		// Largura da linha de conteúdo (faixa no topo: sem os 48px da rail vertical).
+		const contentWidth = Math.max(0, this.layout.mainContainerDimension.width);
+		if (contentWidth <= 0) {
 			return;
 		}
-		const half = Math.max(280, Math.round(sum / 2));
+		const half = Math.max(280, Math.round(contentWidth / 2));
+		const leftWidth = contentWidth - half;
 		this.layout.setSize(Parts.AUXILIARYBAR_PART, { width: half, height: auxiliary.height });
+		const shell = this.layout.getContainer(mainWindow);
+		shell?.style.setProperty('--wa-left-px', `${leftWidth}px`);
+		if (stacked) {
+			this.layout.setSize(Parts.SIDEBAR_PART, { width: 0, height: side.height });
+			this.layout.setSize(Parts.EDITOR_PART, { width: leftWidth, height: editor.height });
+			mainWindow.requestAnimationFrame(() => this.placeRail());
+			return;
+		}
 		if (sideOn && !editorOn) {
-			this.layout.setSize(Parts.SIDEBAR_PART, { width: sum - half, height: side.height });
+			this.layout.setSize(Parts.SIDEBAR_PART, { width: leftWidth, height: side.height });
+		} else if (editorOn && !sideOn) {
+			this.layout.setSize(Parts.EDITOR_PART, { width: leftWidth, height: editor.height });
+		}
+	}
+
+	/** Coords da viewport: a faixa usa position:fixed, então não depende do containing block do grid. */
+	private placeRail(): void {
+		const shell = this.layout.getContainer(mainWindow);
+		const editorEl = this.layout.getContainer(mainWindow, Parts.EDITOR_PART);
+		if (!shell?.classList.contains('wa-viewer') || !editorEl) {
+			return;
+		}
+		const box = editorEl.getBoundingClientRect();
+		if (box.width <= 0) {
+			return;
+		}
+		shell.style.setProperty('--wa-left-px', `${Math.round(box.width)}px`);
+		shell.style.setProperty('--wa-rail-left', `${Math.round(box.left)}px`);
+		shell.style.setProperty('--wa-rail-top', `${Math.round(box.top)}px`);
+	}
+
+	private markViewerRail(on: boolean): void {
+		const shell = this.layout.getContainer(mainWindow);
+		shell?.classList.toggle('wa-viewer', on);
+		const side = this.layout.getContainer(mainWindow, Parts.SIDEBAR_PART);
+		side?.classList.toggle('wa-viewer-rail', on);
+		if (on) {
+			mainWindow.requestAnimationFrame(() => this.placeRail());
 		}
 	}
 
 	/**
-	 * A faixa desenha os itens na ordem da lista gravada, não no campo `order`.
-	 * O perfil fica igual à janela: sem um layout nomeado, a faixa lê o perfil.
+	 * Sincroniza a faixa sem apagar a escolha da pessoa.
+	 * Respeita pinned/visível/ordem salvos; só garante o núcleo presente e Configurações no fim.
+	 * Extras: apenas views de extensão (evita Busca/Debug do layout padrão voltarem sozinhos).
 	 */
 	private pinRail(): void {
 		const sidebar = this.views.getViewContainersByLocation(ViewContainerLocation.Sidebar).map(container => container.id);
 		const auxiliary = this.views.getViewContainersByLocation(ViewContainerLocation.AuxiliaryBar).map(container => container.id);
-		const rail = [
-			...RAIL.filter(id => sidebar.includes(id)),
-			...sidebar.filter(id => !RAIL.includes(id)),
-		];
+		const settings = RAIL[RAIL.length - 1];
+		const core = RAIL.slice(0, -1).filter(id => sidebar.includes(id));
+		const previous = this.readPins(ACTIVITY_PINS);
+		const windowPins = this.panes.getPinnedViewContainers(ViewContainerLocation.Sidebar);
+		const seed = this.pickRailSeed(previous, windowPins, core);
+		const byId = new Map<string, { id: string; pinned: boolean; visible: boolean }>();
+		for (const item of seed) {
+			byId.set(item.id, {
+				id: item.id,
+				pinned: item.pinned !== false,
+				visible: item.visible !== false,
+			});
+		}
+		const ordered: string[] = [];
+		for (const item of seed) {
+			if (item.id === settings || !sidebar.includes(item.id) || ordered.includes(item.id)) {
+				continue;
+			}
+			if (!RAIL.includes(item.id) && !item.id.startsWith('workbench.view.extension.')) {
+				continue;
+			}
+			ordered.push(item.id);
+		}
+		for (const id of core) {
+			if (ordered.includes(id)) {
+				continue;
+			}
+			ordered.splice(this.coreInsertIndex(ordered, id, core), 0, id);
+			if (!byId.has(id)) {
+				byId.set(id, { id, pinned: true, visible: true });
+			}
+		}
+		for (const pin of windowPins) {
+			if (
+				!sidebar.includes(pin.id)
+				|| RAIL.includes(pin.id)
+				|| pin.id === settings
+				|| !pin.id.startsWith('workbench.view.extension.')
+				|| pin.pinned === false
+				|| ordered.includes(pin.id)
+			) {
+				continue;
+			}
+			ordered.push(pin.id);
+			byId.set(pin.id, { id: pin.id, pinned: true, visible: pin.visible !== false });
+		}
+		if (sidebar.includes(settings)) {
+			ordered.push(settings);
+			if (!byId.has(settings)) {
+				byId.set(settings, { id: settings, pinned: true, visible: true });
+			}
+		}
+		const rail = ordered.map((id, index) => {
+			const state = byId.get(id) ?? { id, pinned: true, visible: true };
+			return { id, pinned: state.pinned, visible: state.visible, order: index };
+		});
 		const chat = [
 			...auxiliary.filter(id => id === CHAT),
 			...auxiliary.filter(id => id !== CHAT),
 		];
-		this.storePins(ACTIVITY_PINS, rail.map((id, index) => ({
-			id,
-			pinned: RAIL.includes(id),
-			visible: RAIL.includes(id),
-			order: RAIL.includes(id) ? RAIL.indexOf(id) : index,
-		})));
+		this.storePins(ACTIVITY_PINS, rail);
 		this.storePins(AUXILIARY_PINS, chat.map((id, index) => ({
 			id,
 			pinned: id === CHAT,
 			visible: id === CHAT,
 			order: index,
 		})));
-		this.panes.setWindowPinnedViewContainers(ViewContainerLocation.Sidebar, rail.map((id, index) => ({
+		this.panes.setWindowPinnedViewContainers(ViewContainerLocation.Sidebar, rail.map(({ id, pinned, order }) => ({
 			id,
-			pinned: RAIL.includes(id),
-			order: RAIL.includes(id) ? RAIL.indexOf(id) : index,
+			pinned,
+			order,
 		})));
 		this.panes.setWindowPinnedViewContainers(ViewContainerLocation.AuxiliaryBar, chat.map((id, index) => ({
 			id,
 			pinned: id === CHAT,
 			order: index,
 		})));
+	}
+
+	/** Prefere o estado da janela se já tiver o núcleo; senão o perfil; senão lista vazia (1ª vez). */
+	private pickRailSeed(
+		previous: Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }>,
+		windowPins: Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }>,
+		core: readonly string[],
+	): Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }> {
+		if (windowPins.some(item => core.includes(item.id))) {
+			return windowPins;
+		}
+		if (previous.some(item => core.includes(item.id))) {
+			return previous;
+		}
+		return [];
+	}
+
+	/** Insere um id do núcleo na posição relativa da lista RAIL, antes dos extras. */
+	private coreInsertIndex(ordered: readonly string[], id: string, core: readonly string[]): number {
+		const want = core.indexOf(id);
+		const firstExtra = ordered.findIndex(item => !core.includes(item));
+		const coreEnd = firstExtra === -1 ? ordered.length : firstExtra;
+		let pos = 0;
+		for (let i = 0; i < coreEnd; i++) {
+			if (core.indexOf(ordered[i]) < want) {
+				pos = i + 1;
+			}
+		}
+		return pos;
+	}
+
+	private readPins(key: string): Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }> {
+		const raw = this.storage.get(key, StorageScope.PROFILE)
+			?? this.storage.get(key, StorageScope.WORKSPACE)
+			?? '[]';
+		try {
+			const parsed = JSON.parse(raw);
+			return Array.isArray(parsed) ? parsed : [];
+		} catch {
+			return [];
+		}
 	}
 
 	private storePins(key: string, value: readonly { id: string; pinned: boolean; visible: boolean; order: number }[]): void {
@@ -285,7 +487,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	}
 }
 
-registerWorkbenchContribution2(WorkspaceAgentShellContribution.ID, WorkspaceAgentShellContribution, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(WorkspaceAgentShellContribution.ID, WorkspaceAgentShellContribution, WorkbenchPhase.BlockRestore);
 
 registerAction2(class extends Action2 {
 	constructor() {
@@ -311,41 +513,3 @@ registerAction2(class extends Action2 {
 	}
 });
 
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: 'workspaceAgent.applyZoom',
-			title: localize2('applyZoom', 'Tamanho da janela'),
-			f1: false,
-		});
-	}
-
-	run(accessor: ServicesAccessor, key?: string): void {
-		const storage = accessor.get(IStorageService);
-		const direction = key === '-' || key === '0' || key === '+' ? key : '+';
-		let tenths = storage.getNumber(ZOOM_KEY, StorageScope.PROFILE, 10);
-		const raw = storage.get(ZOOM_BASE_KEY, StorageScope.PROFILE);
-		let base: { width: number; height: number };
-		try {
-			const parsed = JSON.parse(raw || '');
-			base = parsed && parsed.width > 0 && parsed.height > 0
-				? parsed
-				: { width: mainWindow.outerWidth, height: mainWindow.outerHeight };
-		} catch {
-			base = { width: mainWindow.outerWidth, height: mainWindow.outerHeight };
-		}
-		if (!raw) {
-			storage.store(ZOOM_BASE_KEY, JSON.stringify(base), StorageScope.PROFILE, StorageTarget.USER);
-		}
-		if (direction === '0') {
-			tenths = 10;
-		} else if (direction === '-') {
-			tenths = Math.max(5, tenths - 1);
-		} else {
-			tenths = Math.min(20, tenths + 1);
-		}
-		const factor = tenths / 10;
-		mainWindow.resizeTo(Math.round(base.width * factor), Math.round(base.height * factor));
-		storage.store(ZOOM_KEY, tenths, StorageScope.PROFILE, StorageTarget.USER);
-	}
-});
