@@ -624,3 +624,15 @@
 	white-space: nowrap;
 	color: #a6a6a6;
 }
+
+.monaco-workbench.vs .part.titlebar .wa-brand .wa-name {
+	color: #141414;
+}
+
+.monaco-workbench.vs .part.titlebar .wa-brand .wa-sep {
+	background: #c8c8cc;
+}
+
+.monaco-workbench.vs .part.titlebar .wa-brand .wa-folder {
+	color: #6e6e6e;
+}

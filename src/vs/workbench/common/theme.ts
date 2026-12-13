@@ -315,8 +315,8 @@ export const STATUS_BAR_INACTIVE_BACKGROUND = registerColor('statusBar.inactiveB
 }, localize('statusBarInactiveBackground', "Status bar background color when a workspace or folder is opened and the window is inactive. Debugging and other background overrides take precedence. If not set, the current status bar background is used."));
 
 export const STATUS_BAR_NO_FOLDER_BACKGROUND = registerColor('statusBar.noFolderBackground', {
-	dark: '#68217A',
-	light: '#68217A',
+	dark: '#007ACC',
+	light: '#007ACC',
 	hcDark: null,
 	hcLight: null,
 }, localize('statusBarNoFolderBackground', "Status bar background color when no folder is opened. The status bar is shown in the bottom of the window."));

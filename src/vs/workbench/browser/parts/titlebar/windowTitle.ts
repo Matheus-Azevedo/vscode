@@ -361,11 +361,8 @@ export class WindowTitle extends Disposable {
 			prefix = this.properties.prefix;
 		}
 
-		if (this.environmentService.isExtensionDevelopment) {
-			prefix = !prefix
-				? WindowTitle.NLS_EXTENSION_HOST
-				: `${WindowTitle.NLS_EXTENSION_HOST} - ${prefix}`;
-		}
+		// O rótulo Extension Development Host não entra no produto. A extensão da casca
+		// continua a carregar por --extensionDevelopmentPath.
 
 		if (this.properties.isAdmin) {
 			suffix = WindowTitle.NLS_USER_IS_ADMIN;
