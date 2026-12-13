@@ -205,12 +205,9 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 		const extDevLocs = this.environmentService.extensionDevelopmentLocationURI;
 		const extDevLoc = extDevLocs && extDevLocs.length === 1 ? extDevLocs[0] : undefined; // in dev mode, switch to a theme provided by the extension under dev.
 
+		// workspace-agent: a janela sempre sobe com a extensão em desenvolvimento, que traz os temas Cursor.
+		// O tema de cor gravado em Configurações vale; o modo de desenvolvimento não troca por um tema dela.
 		const initializeColorTheme = async () => {
-			const devThemes = this.colorThemeRegistry.findThemeByExtensionLocation(extDevLoc);
-			if (devThemes.length) {
-				const matchedColorTheme = devThemes.find(theme => theme.type === this.currentColorTheme.type);
-				return this.setColorTheme(matchedColorTheme ? matchedColorTheme.id : devThemes[0].id, undefined);
-			}
 			let theme = this.colorThemeRegistry.findThemeBySettingsId(this.settings.colorTheme, undefined);
 			if (!theme) {
 				// If the current theme is not available, first make sure setting sync is complete
