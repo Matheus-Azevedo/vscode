@@ -31,13 +31,17 @@ const VIEWER = 'workbench.view.extension.wa-visualizador';
 const TERMINAL = 'terminal';
 const PROBLEMS = 'workbench.panel.markers';
 const CHAT = 'workbench.view.extension.wa-chat';
+/** Galeria nativa do Code-OSS (Marketplace Microsoft) — fora da faixa. */
+const NATIVE_EXTENSIONS = 'workbench.view.extensions';
+/** Galeria Open VSX desta IDE. */
+const EXTENSIONS = 'workbench.view.extension.wa-extensoes';
 const RAIL = [
 	FILES,
 	VIEWER,
 	SCM,
 	TERMINAL,
 	'workbench.view.extension.wa-logs',
-	'workbench.view.extension.wa-extensoes',
+	EXTENSIONS,
 	'workbench.view.extension.wa-configuracoes',
 ];
 /** Painéis da faixa que trazem o próprio título dentro da página, como no desenho. */
@@ -226,6 +230,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 				this.views.moveViewContainerToLocation(container, ViewContainerLocation.Sidebar, undefined, 'workspace-agent');
 			}
 		}
+		this.hideNativeExtensions();
 		this.pinRail();
 		this.trimFiles();
 		this.trimStatus();
@@ -235,6 +240,17 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.showPane(FILES);
 		void this.closeWelcome();
 		this.ready = true;
+	}
+
+	/**
+	 * Tira a Extensions nativa da faixa (Marketplace Microsoft não entra neste fork)
+	 * e deixa só a galeria Open VSX (`wa-extensoes`).
+	 */
+	private hideNativeExtensions(): void {
+		const container = this.views.getViewContainerById(NATIVE_EXTENSIONS);
+		if (container && this.views.getViewContainerLocation(container) !== ViewContainerLocation.Panel) {
+			this.views.moveViewContainerToLocation(container, ViewContainerLocation.Panel, undefined, 'workspace-agent');
+		}
 	}
 
 	private trimFiles(): void {
@@ -269,6 +285,12 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 
 	private onOpen(id: string, location: ViewContainerLocation): void {
 		if (location === ViewContainerLocation.AuxiliaryBar) {
+			return;
+		}
+		// Ctrl+Shift+X / menu Extensões nativa → galeria Open VSX.
+		if (id === NATIVE_EXTENSIONS) {
+			this.hideNativeExtensions();
+			void this.panes.openPaneComposite(EXTENSIONS, ViewContainerLocation.Sidebar, true);
 			return;
 		}
 		if (location === ViewContainerLocation.Sidebar) {
@@ -429,6 +451,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 				!sidebar.includes(pin.id)
 				|| RAIL.includes(pin.id)
 				|| pin.id === settings
+				|| pin.id === NATIVE_EXTENSIONS
 				|| !pin.id.startsWith('workbench.view.extension.')
 				|| pin.pinned === false
 				|| ordered.includes(pin.id)
