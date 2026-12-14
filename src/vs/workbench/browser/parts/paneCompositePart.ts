@@ -773,7 +773,14 @@ export abstract class AbstractPaneCompositePart extends CompositePart<PaneCompos
 		if (this.contentDimension && this.dimension && this.paneCompositeBar.value) {
 			const padding = this.compositeBarPosition === CompositeBarPosition.TITLE ? 16 : 8;
 			const borderWidth = this.partId === Parts.PANEL_PART ? 0 : 1;
-			let availableWidth = this.contentDimension.width - padding - borderWidth;
+			let widthForBar = this.contentDimension.width;
+			// Visualizador: preferir largura visual/CSS da faixa (grid pode ser 0).
+			if (this.element.classList.contains('wa-viewer-rail')) {
+				const visual = Math.round(this.element.getBoundingClientRect().width);
+				const fromCss = Math.round(parseFloat(this.layoutService.getContainer(getWindow(this.element))?.style.getPropertyValue('--wa-left-px') || '0'));
+				widthForBar = Math.max(widthForBar, visual, fromCss);
+			}
+			let availableWidth = widthForBar - padding - borderWidth;
 			availableWidth = Math.max(AbstractPaneCompositePart.MIN_COMPOSITE_BAR_WIDTH, availableWidth - this.getToolbarWidth());
 			this.paneCompositeBar.value.layout(availableWidth, this.dimension.height);
 		}

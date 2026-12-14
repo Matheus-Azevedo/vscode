@@ -5,6 +5,7 @@
 
 import './media/sidebarpart.css';
 import './sidebarActions.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { ActivityBarPosition, IWorkbenchLayoutService, LayoutSettings, Parts, Position as SideBarPosition } from '../../../services/layout/browser/layoutService.js';
 import { SidebarFocusContext, ActiveViewletContext } from '../../../common/contextkeys.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -45,7 +46,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
 
 	//#region IView
 
-	/** No Visualizador com faixa no topo, a sidebar vira só a faixa (largura 0 no grid; CSS cobre o topo). */
+	/** No Visualizador a sidebar só hospeda a faixa (largura 0 no grid; CSS cobre o topo do editor). */
 	get minimumWidth(): number {
 		return this.getContainer()?.classList.contains('wa-viewer-rail') ? 0 : 170;
 	}
@@ -189,6 +190,17 @@ export class SidebarPart extends AbstractPaneCompositePart {
 	override layout(width: number, height: number, top: number, left: number): void {
 		if (!this.layoutService.isVisible(Parts.SIDEBAR_PART)) {
 			return;
+		}
+
+		// Visualizador: grid dá largura 0, mas a faixa fixed usa --wa-left-px.
+		// Sem isso a composite bar mede 0 e só resta o overflow (⋯).
+		if (this.getContainer()?.classList.contains('wa-viewer-rail')) {
+			const shell = this.layoutService.getContainer(mainWindow);
+			const cssW = Math.round(parseFloat(shell?.style.getPropertyValue('--wa-left-px') || '0'));
+			if (cssW > 0) {
+				super.layout(cssW, height, top, left);
+				return;
+			}
 		}
 
 		super.layout(width, height, top, left);

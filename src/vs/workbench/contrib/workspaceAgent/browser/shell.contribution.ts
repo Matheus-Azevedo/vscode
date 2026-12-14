@@ -90,7 +90,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			'.monaco-workbench .part.sidebar > .header > .composite-bar-container { flex: 0 1 auto; justify-content: center; }',
 			'.monaco-workbench .part.sidebar > .header .composite-bar .monaco-action-bar { width: 100%; }',
 			'.monaco-workbench .part.sidebar > .header .composite-bar .monaco-action-bar .actions-container { justify-content: center; }',
-			/* Visualizador: faixa fixa alinhada ao editor (coords da viewport). */
+			/* Visualizador: editor com largura real; faixa overlay no topo (coords da viewport). */
 			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail {`,
 			`\tposition: fixed !important;`,
 			`\ttop: var(--wa-rail-top, 0px) !important;`,
@@ -98,13 +98,18 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			`\twidth: var(--wa-left-px, 50%) !important;`,
 			`\theight: ${RAIL_TOP_PX}px !important;`,
 			`\tmin-width: 0 !important;`,
+			`\tvisibility: visible !important;`,
+			`\tdisplay: flex !important;`,
+			`\tflex-direction: column !important;`,
 			`\tz-index: 30;`,
 			`\toverflow: hidden;`,
+			`\tpointer-events: auto;`,
 			`\tbackground-color: var(--vscode-activityBarTop-background, var(--vscode-sideBar-background));`,
 			`}`,
 			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .content { display: none !important; }`,
 			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .title { display: none !important; }`,
 			`.monaco-workbench.wa-viewer .part.sidebar.wa-viewer-rail > .header {`,
+			`\tdisplay: flex !important;`,
 			`\theight: ${RAIL_TOP_PX}px !important;`,
 			`\tmin-height: ${RAIL_TOP_PX}px !important;`,
 			`\tborder-bottom: none !important;`,
@@ -262,8 +267,8 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	}
 
 	/**
-	 * Painéis: só a sidebar (com faixa no topo). Visualizador: editor + faixa overlay
-	 * (sidebar fica visível só como rail, para os ícones não sumirem).
+	 * Painéis: só a sidebar (com faixa no topo). Visualizador: editor com largura real
+	 * na metade esquerda + faixa overlay no topo (como no Cursor: editor sempre com layout).
 	 */
 	private showPane(id: string): void {
 		const viewer = id === VIEWER;
@@ -305,6 +310,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		const shell = this.layout.getContainer(mainWindow);
 		shell?.style.setProperty('--wa-left-px', `${leftWidth}px`);
 		if (stacked) {
+			// Editor com largura real (arquivo desenha); sidebar 0 no grid só hospeda a faixa.
 			this.layout.setSize(Parts.SIDEBAR_PART, { width: 0, height: side.height });
 			this.layout.setSize(Parts.EDITOR_PART, { width: leftWidth, height: editor.height });
 			mainWindow.requestAnimationFrame(() => this.placeRail());
@@ -317,8 +323,12 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		}
 	}
 
-	/** Coords da viewport: a faixa usa position:fixed, então não depende do containing block do grid. */
-	private placeRail(): void {
+	/**
+	 * Alinha a faixa ao retângulo do editor. Se o editor ainda não tem largura (layout a meio),
+	 * tenta de novo nos próximos frames — evita a faixa sumir por early-return.
+	 * A largura para a composite bar já vem de --wa-left-px (balance) + layout da sidebar.
+	 */
+	private placeRail(attempt = 0): void {
 		const shell = this.layout.getContainer(mainWindow);
 		const editorEl = this.layout.getContainer(mainWindow, Parts.EDITOR_PART);
 		if (!shell?.classList.contains('wa-viewer') || !editorEl) {
@@ -326,6 +336,9 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		}
 		const box = editorEl.getBoundingClientRect();
 		if (box.width <= 0) {
+			if (attempt < 12) {
+				mainWindow.requestAnimationFrame(() => this.placeRail(attempt + 1));
+			}
 			return;
 		}
 		shell.style.setProperty('--wa-left-px', `${Math.round(box.width)}px`);
