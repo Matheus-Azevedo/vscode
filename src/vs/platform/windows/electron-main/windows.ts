@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import electron, { Display, Rectangle } from 'electron';
+import { existsSync } from 'fs';
 import { Color } from '../../../base/common/color.js';
 import { Event } from '../../../base/common/event.js';
 import { join } from '../../../base/common/path.js';
@@ -231,7 +232,12 @@ export function defaultBrowserWindowOptions(accessor: ServicesAccessor, windowSt
 	}
 
 	if (isLinux) {
-		options.icon = join(environmentMainService.appRoot, 'resources/linux/code.png'); // always on Linux
+		const workspaceAgentIcon = process.env['WORKSPACE_AGENT_ICON'];
+		if (workspaceAgentIcon && existsSync(workspaceAgentIcon)) {
+			options.icon = workspaceAgentIcon;
+		} else {
+			options.icon = join(environmentMainService.appRoot, 'resources/linux/code.png'); // always on Linux
+		}
 	} else if (isWindows) {
 		if (!environmentMainService.isBuilt) {
 			options.icon = join(environmentMainService.appRoot, 'resources/win32/code_150x150.png'); // only when running out of sources on Windows

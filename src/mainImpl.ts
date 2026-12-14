@@ -69,9 +69,13 @@ perf.mark('code/didGetUserDataPath');
 
 if (process.platform === 'linux') {
 	const snapName = process.env['SNAP_INSTANCE_NAME'];
+	const xdgData = process.env['XDG_DATA_HOME'] || path.join(os.homedir(), '.local', 'share');
+	const workspaceAgentDesktop = path.join(xdgData, 'applications', 'workspace-agent.desktop');
 	const installedDesktopName = product.linuxDesktopName && `/usr/share/applications/${product.linuxDesktopName}.desktop`;
 	if (snapName) {
 		app.setDesktopName(`${snapName}_${product.applicationName}.desktop`);
+	} else if (fs.existsSync(workspaceAgentDesktop)) {
+		app.setDesktopName('workspace-agent.desktop');
 	} else if (installedDesktopName && fs.existsSync(installedDesktopName)) {
 		app.setDesktopName(`${product.linuxDesktopName}.desktop`);
 	}
