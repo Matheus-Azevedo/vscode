@@ -22,6 +22,8 @@ import { IStatusbarService } from '../../../services/statusbar/browser/statusbar
 import { IViewDescriptorService } from '../../../common/views.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { TerminalLocation } from '../../../../platform/terminal/common/terminal.js';
+import { ITerminalService } from '../../terminal/browser/terminal.js';
 
 const FILES = 'workbench.view.explorer';
 const SCM = 'workbench.view.scm';
@@ -65,6 +67,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	static readonly ID = 'workbench.contrib.workspaceAgentShell';
 
 	private ready = false;
+	private ensuringTerminal = false;
 
 	constructor(
 		@IExtensionService extensionService: IExtensionService,
@@ -75,6 +78,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		@IEditorService private readonly editors: IEditorService,
 		@IStorageService private readonly storage: IStorageService,
 		@IStatusbarService private readonly statusbar: IStatusbarService,
+		@ITerminalService private readonly terminal: ITerminalService,
 	) {
 		super();
 		const style = createStyleSheet();
@@ -148,6 +152,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 				this.placeRail();
 			}
 		}));
+		this._register(this.terminal.onDidChangeInstances(() => this.ensureTerminalAlive()));
 		void this.boot(extensionService);
 	}
 
@@ -182,6 +187,26 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		void this.configuration.updateValue('workbench.startupEditor', 'none');
 		void this.configuration.updateValue('workbench.welcomePage.experimentalOnboarding', false);
 		void this.configuration.updateValue('chat.agentsControl.enabled', 'hidden');
+		/* Na faixa, fechar o último terminal não pode fechar a aba Terminal. */
+		void this.configuration.updateValue('terminal.integrated.hideOnLastClosed', false);
+	}
+
+	/**
+	 * Com a aba Terminal aberta, se não restar nenhuma instância, abre uma nova.
+	 * Evita metade esquerda em branco (sem welcome quando há process support).
+	 */
+	private ensureTerminalAlive(): void {
+		if (!this.ready || this.ensuringTerminal || this.terminal.instances.length > 0) {
+			return;
+		}
+		const active = this.panes.getActivePaneComposite(ViewContainerLocation.Sidebar)?.getId();
+		if (active !== TERMINAL) {
+			return;
+		}
+		this.ensuringTerminal = true;
+		void this.terminal.createTerminal({ location: TerminalLocation.Panel }).finally(() => {
+			this.ensuringTerminal = false;
+		});
 	}
 
 	private arrange(): void {
@@ -279,6 +304,9 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.markViewer(viewer);
 		this.markViewerRail(viewer);
 		this.balance();
+		if (id === TERMINAL) {
+			this.ensureTerminalAlive();
+		}
 	}
 
 	private showViewer(): void {
