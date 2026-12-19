@@ -14,6 +14,9 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../platfo
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
 import { ViewContainerLocation } from '../../../common/views.js';
 import { gettingStartedInputTypeId } from '../../welcomeGettingStarted/browser/gettingStartedInput.js';
+import { EditorInput } from '../../../common/editor/editorInput.js';
+import { WebviewInput } from '../../webviewPanel/browser/webviewEditorInput.js';
+import { GroupsArrangement, GroupsOrder, IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IExtensionService } from '../../../services/extensions/common/extensions.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
@@ -60,6 +63,12 @@ const ACTIVITY_PINS = 'workbench.activity.pinnedViewlets2';
 const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
 /** Altura da faixa horizontal de ícones no topo da metade esquerda. */
 const RAIL_TOP_PX = 35;
+/** `workspaceAgent.rightHalf` (gravado pela extensão do workspace): o que ocupa a metade direita. */
+const RIGHT_HALF = 'workspaceAgent.rightHalf';
+/** Modo do espaço com a extensão do Claude: a metade direita é um grupo de editor, não a barra auxiliar. */
+const CLAUDE_EDITOR = 'claudeEditor';
+/** Fim do `viewType` da aba do chat da extensão do Claude Code (`mainThreadWebview-…claudeVSCodePanel`). */
+const CLAUDE_PANEL = 'claudeVSCodePanel';
 
 /**
  * A janela do Início usa `<raiz>/inicio/editor` como `--user-data-dir`; o `User` dele é o diretório
@@ -81,6 +90,8 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 
 	private ready = false;
 	private ensuringTerminal = false;
+	/** Última disposição dos dois grupos do editor (`claudeEditor`), para não refazer a cada layout. */
+	private arrangedGroups = '';
 
 	constructor(
 		@IExtensionService extensionService: IExtensionService,
@@ -89,6 +100,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		@IWorkbenchLayoutService private readonly layout: IWorkbenchLayoutService,
 		@IConfigurationService private readonly configuration: IConfigurationService,
 		@IEditorService private readonly editors: IEditorService,
+		@IEditorGroupsService private readonly groups: IEditorGroupsService,
 		@IStorageService private readonly storage: IStorageService,
 		@IStatusbarService private readonly statusbar: IStatusbarService,
 		@ITerminalService private readonly terminal: ITerminalService,
@@ -122,6 +134,9 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			'\tz-index: 100000;',
 			'}',
 			'@keyframes wa-boot-spin { to { transform: rotate(360deg); } }',
+			/* claudeEditor: a faixa de ícones cobre só a metade esquerda; o grupo do Claude sobe até o topo. */
+			'.monaco-workbench.wa-viewer.wa-claude .part.editor > .content { padding-top: 0 !important; }',
+			`.monaco-workbench.wa-viewer.wa-claude .part.editor > .content > .grid-view-container > .monaco-grid-view > .monaco-grid-branch-node > .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:first-child > .editor-group-container { padding-top: ${RAIL_TOP_PX}px; box-sizing: border-box; }`,
 			'.monaco-workbench .part.auxiliarybar > .title { display: none; }',
 			'.monaco-workbench .part.auxiliarybar > .header { display: none; }',
 			'.monaco-workbench .part.sidebar.wa-untitled > .title { display: none; }',
@@ -165,12 +180,17 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.applySettings();
 		this._register(this.panes.onDidPaneCompositeOpen(event => this.onOpen(event.composite.getId(), event.viewContainerLocation)));
 		this._register(this.editors.onWillOpenEditor(event => {
-			if (this.ready && event.editor.typeId !== gettingStartedInputTypeId) {
+			// A aba do Claude abre no grupo dela, na metade direita: não leva ao Visualizador.
+			if (this.ready && event.editor.typeId !== gettingStartedInputTypeId && !this.isClaudeTab(event.editor)) {
 				this.showViewer();
 			}
 		}));
+		this._register(this.groups.onDidAddGroup(() => this.balance()));
+		this._register(this.groups.onDidRemoveGroup(() => this.balance()));
+		this._register(this.groups.onDidActivateGroup(() => this.keepClaudeAlone()));
+		this._register(this.groups.onDidChangeGroupMaximized(() => this.keepClaudeAlone()));
 		this._register(this.layout.onDidChangePartVisibility(event => {
-			if (event.partId === Parts.AUXILIARYBAR_PART && !event.visible) {
+			if (event.partId === Parts.AUXILIARYBAR_PART && !event.visible && !this.claudeEditor) {
 				this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
 			}
 			if (this.layout.isAuxiliaryBarMaximized()) {
@@ -190,6 +210,23 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		}));
 		this._register(this.terminal.onDidChangeInstances(() => this.ensureTerminalAlive()));
 		void this.boot(extensionService);
+	}
+
+	/** Refaz o maximizar do grupo do Claude depois de um evento de grupo (só `claudeEditor` e com painel aberto). */
+	private keepClaudeAlone(): void {
+		if (this.ready && this.claudeEditor && !this.layout.getContainer(mainWindow)?.classList.contains('wa-viewer')) {
+			this.arrangeClaudeGroups(false);
+		}
+	}
+
+	/** Modo `claudeEditor`: sem barra auxiliar, o editor na largura toda com o grupo do Claude à direita. */
+	private get claudeEditor(): boolean {
+		return this.configuration.getValue(RIGHT_HALF) === CLAUDE_EDITOR;
+	}
+
+	/** Só no modo `claudeEditor`: aba do chat da extensão do Claude. */
+	private isClaudeTab(editor: EditorInput): boolean {
+		return this.claudeEditor && editor instanceof WebviewInput && editor.viewType.endsWith(CLAUDE_PANEL);
 	}
 
 	/**
@@ -267,7 +304,12 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 
 		this.layout.setPartHidden(true, Parts.CHAT_PART);
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
-		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
+		if (this.claudeEditor) {
+			this.layout.setPartHidden(true, Parts.AUXILIARYBAR_PART);
+			this.layout.getContainer(mainWindow)?.classList.add('wa-claude');
+		} else {
+			this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
+		}
 		for (const id of RAIL) {
 			const container = this.views.getViewContainerById(id);
 			if (container && this.views.getViewContainerLocation(container) !== ViewContainerLocation.Sidebar) {
@@ -279,7 +321,9 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		this.trimFiles();
 		this.trimStatus();
 
-		void this.panes.openPaneComposite(CHAT, ViewContainerLocation.AuxiliaryBar, false);
+		if (!this.claudeEditor) {
+			void this.panes.openPaneComposite(CHAT, ViewContainerLocation.AuxiliaryBar, false);
+		}
 		void this.panes.openPaneComposite(FILES, ViewContainerLocation.Sidebar, false);
 		this.showPane(FILES);
 		void this.closeWelcome();
@@ -351,7 +395,8 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			this.showPane(PROBLEMS);
 			return;
 		}
-		if (location !== ViewContainerLocation.Sidebar || !RAIL.includes(id)) {
+		// claudeEditor: painéis fora da RAIL (Search, Run) também saem do Visualizador (editor largo, sidebar de largura 0).
+		if (location !== ViewContainerLocation.Sidebar || (!RAIL.includes(id) && !this.claudeEditor)) {
 			return;
 		}
 		this.showPane(id);
@@ -364,8 +409,14 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	private showPane(id: string): void {
 		const viewer = id === VIEWER;
 		this.layout.setPartHidden(true, Parts.PANEL_PART);
-		this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
-		this.layout.setPartHidden(!viewer, Parts.EDITOR_PART);
+		if (this.claudeEditor) {
+			// claudeEditor: sem barra auxiliar, e a parte do editor guarda o grupo do Claude e nunca some.
+			this.layout.setPartHidden(true, Parts.AUXILIARYBAR_PART);
+			this.layout.setPartHidden(false, Parts.EDITOR_PART);
+		} else {
+			this.layout.setPartHidden(false, Parts.AUXILIARYBAR_PART);
+			this.layout.setPartHidden(!viewer, Parts.EDITOR_PART);
+		}
 		this.layout.setPartHidden(false, Parts.SIDEBAR_PART);
 		this.markViewer(viewer);
 		this.markViewerRail(viewer);
@@ -387,6 +438,10 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 
 	/** O chat fica com metade da linha de conteúdo. A esquerda (sidebar ou editor) fica com a outra. */
 	private balance(): void {
+		if (this.claudeEditor) {
+			this.balanceClaudeEditor();
+			return;
+		}
 		const sideOn = this.layout.isVisible(Parts.SIDEBAR_PART);
 		const editorOn = this.layout.isVisible(Parts.EDITOR_PART, mainWindow);
 		const side = this.layout.getSize(Parts.SIDEBAR_PART);
@@ -418,6 +473,59 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	}
 
 	/**
+	 * Modo `claudeEditor`: sem barra auxiliar. No Visualizador o editor tem a largura toda, com dois grupos 50/50
+	 * (Visualizador à esquerda, Claude à direita). Com outro painel aberto, o painel fica com a metade esquerda e o
+	 * editor com a direita, onde só o grupo do Claude aparece (o da esquerda encolhe a zero).
+	 */
+	private balanceClaudeEditor(): void {
+		const contentWidth = Math.max(0, this.layout.mainContainerDimension.width);
+		if (contentWidth <= 0) {
+			return;
+		}
+		const shell = this.layout.getContainer(mainWindow);
+		const viewer = !!shell?.classList.contains('wa-viewer');
+		const half = Math.max(280, Math.round(contentWidth / 2));
+		const leftWidth = contentWidth - half;
+		const side = this.layout.getSize(Parts.SIDEBAR_PART);
+		const editor = this.layout.getSize(Parts.EDITOR_PART);
+		shell?.style.setProperty('--wa-left-px', `${leftWidth}px`);
+		if (this.layout.isVisible(Parts.SIDEBAR_PART)) {
+			this.layout.setSize(Parts.SIDEBAR_PART, { width: viewer ? 0 : leftWidth, height: side.height });
+		}
+		this.layout.setSize(Parts.EDITOR_PART, { width: viewer ? contentWidth : half, height: editor.height });
+		this.arrangeClaudeGroups(viewer);
+		if (viewer) {
+			mainWindow.requestAnimationFrame(() => this.placeRail());
+		}
+	}
+
+	/**
+	 * Com um painel da faixa aberto, o grupo do Claude fica maximizado (o da esquerda some). Ativar o grupo da
+	 * esquerda desfaz o maximizar, então isso é refeito sempre que falta. No Visualizador, os 2 grupos voltam
+	 * a 50/50 só quando o modo ou a quantidade de grupos muda (não desfaz o redimensionar da pessoa).
+	 */
+	private arrangeClaudeGroups(viewer: boolean): void {
+		const all = this.groups.getGroups(GroupsOrder.GRID_APPEARANCE);
+		const key = `${viewer}:${all.length}`;
+		const changed = key !== this.arrangedGroups;
+		this.arrangedGroups = key;
+		if (all.length < 2) {
+			return;
+		}
+		if (viewer) {
+			if (changed) {
+				if (this.groups.mainPart.hasMaximizedGroup()) {
+					this.groups.toggleMaximizeGroup();
+				}
+				this.groups.arrangeGroups(GroupsArrangement.EVEN);
+			}
+		} else if (!this.groups.mainPart.hasMaximizedGroup()) {
+			const claude = all.find(group => group.editors.some(editor => this.isClaudeTab(editor))) ?? all[all.length - 1];
+			this.groups.arrangeGroups(GroupsArrangement.MAXIMIZE, claude);
+		}
+	}
+
+	/**
 	 * Alinha a faixa ao retângulo do editor. Se o editor ainda não tem largura (layout a meio),
 	 * tenta de novo nos próximos frames — evita a faixa sumir por early-return.
 	 * A largura para a composite bar já vem de --wa-left-px (balance) + layout da sidebar.
@@ -435,7 +543,9 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			}
 			return;
 		}
-		shell.style.setProperty('--wa-left-px', `${Math.round(box.width)}px`);
+		// claudeEditor: o editor tem a largura toda e a faixa cobre só a metade esquerda.
+		const width = this.claudeEditor ? Math.floor(box.width / 2) : Math.round(box.width);
+		shell.style.setProperty('--wa-left-px', `${width}px`);
 		shell.style.setProperty('--wa-rail-left', `${Math.round(box.left)}px`);
 		shell.style.setProperty('--wa-rail-top', `${Math.round(box.top)}px`);
 	}
