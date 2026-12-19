@@ -24,6 +24,7 @@ import { ICommandService } from '../../../../platform/commands/common/commands.j
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { TerminalLocation } from '../../../../platform/terminal/common/terminal.js';
 import { ITerminalService } from '../../terminal/browser/terminal.js';
+import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
 
 const FILES = 'workbench.view.explorer';
 const SCM = 'workbench.view.scm';
@@ -61,6 +62,14 @@ const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
 const RAIL_TOP_PX = 35;
 
 /**
+ * A janela do Início usa `<raiz>/inicio/editor` como `--user-data-dir`; o `User` dele é o diretório
+ * de dados do usuário. É a mesma regra de `lobbyWindow()` na extensão do workspace-agent.
+ */
+function isLobbyWindow(userRoamingDataHome: string): boolean {
+	return /\/inicio\/editor\/User\/?$/.test(userRoamingDataHome.replace(/\\/g, '/'));
+}
+
+/**
  * A faixa e as duas metades de `docs/design/editor.html`.
  * O chat fica na barra auxiliar. A outra metade mostra um painel inteiro por vez.
  * A faixa de ícones fica no topo da metade esquerda (como no Cursor).
@@ -83,8 +92,14 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		@IStorageService private readonly storage: IStorageService,
 		@IStatusbarService private readonly statusbar: IStatusbarService,
 		@ITerminalService private readonly terminal: ITerminalService,
+		@IWorkbenchEnvironmentService environmentService: IWorkbenchEnvironmentService,
 	) {
 		super();
+		if (isLobbyWindow(environmentService.userRoamingDataHome.path)) {
+			// O Início é uma página só: sem as duas metades, sem a faixa e sem o chat.
+			void this.holdLobby();
+			return;
+		}
 		const style = createStyleSheet();
 		style.textContent = [
 			/* Cobre o flash do layout padrão até o shell dividido estar pronto. */
@@ -175,6 +190,18 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		}));
 		this._register(this.terminal.onDidChangeInstances(() => this.ensureTerminalAlive()));
 		void this.boot(extensionService);
+	}
+
+	/**
+	 * Mantém fechadas as barras que o layout salvo possa ter reaberto, para a página do Início
+	 * ocupar a janela inteira. Não reabre a barra auxiliar, ao contrário do shell das duas metades.
+	 */
+	private async holdLobby(): Promise<void> {
+		await this.layout.whenRestored;
+		this.layout.setPartHidden(true, Parts.AUXILIARYBAR_PART);
+		this.layout.setPartHidden(true, Parts.SIDEBAR_PART);
+		this.layout.setPartHidden(true, Parts.PANEL_PART);
+		this.layout.setPartHidden(true, Parts.CHAT_PART);
 	}
 
 	/** Settings cedo (antes do restore) + splash até o layout dividido existir; sem setTimeout artificial. */
