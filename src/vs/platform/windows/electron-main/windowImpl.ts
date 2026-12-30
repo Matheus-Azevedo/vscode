@@ -734,14 +734,6 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
 	}
 }
 
-/**
- * O Início do workspace-agent usa `<raiz>/inicio/editor` como `--user-data-dir`. A mesma regra
- * vale na janela (`isLobbyWindow` em `shell.contribution.ts`).
- */
-function isLobbyUserData(userDataPath: string): boolean {
-	return /\/inicio\/editor\/?$/.test(userDataPath.replace(/\\/g, '/'));
-}
-
 export class CodeWindow extends BaseWindow implements ICodeWindow {
 
 	//#region Events
@@ -859,9 +851,7 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
 			this.configObjectUrl = this._register(protocolMainService.createIPCObjectUrl<INativeWindowConfiguration>());
 
 			// Load window state
-			const [restoredState, hasMultipleDisplays] = this.restoreWindowState(config.state);
-			// O Início tem sempre o tamanho de abertura, sem restaurar maximizada nem outro tamanho salvo.
-			const state = isLobbyUserData(this.environmentMainService.userDataPath) ? defaultWindowState(WindowMode.Normal) : restoredState;
+			const [state, hasMultipleDisplays] = this.restoreWindowState(config.state);
 			this.windowState = state;
 			this.logService.trace('window#ctor: using window state', state);
 
@@ -878,14 +868,6 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
 			const options = instantiationService.invokeFunction(defaultBrowserWindowOptions, this.windowState, undefined, webPreferences);
 			if (config.minimized) {
 				options.show = false; // a window that is created visible takes focus
-			}
-			if (isLobbyUserData(this.environmentMainService.userDataPath) && state.width && state.height) {
-				// O Início não muda de tamanho: sem redimensionar, maximizar nem tela cheia.
-				options.resizable = false;
-				options.maximizable = false;
-				options.fullscreenable = false;
-				options.minWidth = options.maxWidth = state.width;
-				options.minHeight = options.maxHeight = state.height;
 			}
 			const iconPath = config.isSessionsWindow && isWindows ? join(this.environmentMainService.appRoot, 'resources/win32/sessions.ico') : undefined;
 			if (iconPath) {
