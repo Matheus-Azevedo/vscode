@@ -61,6 +61,13 @@ const VIEWER_ICON = [
 ].join(', ');
 const ACTIVITY_PINS = 'workbench.activity.pinnedViewlets2';
 const AUXILIARY_PINS = 'workbench.auxiliarybar.pinnedPanels';
+/** Um item da faixa como a barra o grava. */
+interface IStoredPin {
+	readonly id: string;
+	readonly pinned?: boolean;
+	readonly visible?: boolean;
+	readonly order?: number;
+}
 /** Altura da faixa horizontal de ícones no topo da metade esquerda. */
 const RAIL_TOP_PX = 35;
 /** `workspaceAgent.rightHalf` (gravado pela extensão do workspace): o que ocupa a metade direita. */
@@ -249,7 +256,7 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 			this.applySettings();
 			await extensionService.whenInstalledExtensionsRegistered();
 			this.arrange();
-			// Um frame depois: layouts nomeados às vezes reescrevem a faixa no restore.
+			// Um frame depois: a barra já gravou os itens que as extensões registraram.
 			await new Promise<void>(resolve => mainWindow.requestAnimationFrame(() => resolve()));
 			this.pinRail();
 			this.balance();
@@ -561,106 +568,41 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 	}
 
 	/**
-	 * Sincroniza a faixa sem apagar a escolha da pessoa.
-	 * Respeita pinned/visível/ordem salvos; só garante o núcleo presente e Configurações no fim.
-	 * Extras: apenas views de extensão (evita Busca/Debug do layout padrão voltarem sozinhos).
+	 * Acerta a faixa sem mexer na escolha da pessoa: ordem, ocultos e itens ainda não registrados ficam como estão.
+	 * Só tira a Extensions nativa, põe o item do núcleo que falta e deixa Configurações no fim.
 	 */
 	private pinRail(): void {
+		const stored = this.readPins(ACTIVITY_PINS);
 		const sidebar = this.views.getViewContainersByLocation(ViewContainerLocation.Sidebar).map(container => container.id);
-		const auxiliary = this.views.getViewContainersByLocation(ViewContainerLocation.AuxiliaryBar).map(container => container.id);
 		const settings = RAIL[RAIL.length - 1];
 		const core = RAIL.slice(0, -1).filter(id => sidebar.includes(id));
-		const previous = this.readPins(ACTIVITY_PINS);
-		const windowPins = this.panes.getPinnedViewContainers(ViewContainerLocation.Sidebar);
-		const seed = this.pickRailSeed(previous, windowPins, core);
-		const byId = new Map<string, { id: string; pinned: boolean; visible: boolean }>();
-		for (const item of seed) {
-			byId.set(item.id, {
-				id: item.id,
-				pinned: item.pinned !== false,
-				visible: item.visible !== false,
-			});
-		}
-		const ordered: string[] = [];
-		for (const item of seed) {
-			if (item.id === settings || !sidebar.includes(item.id) || ordered.includes(item.id)) {
-				continue;
-			}
-			if (!RAIL.includes(item.id) && !item.id.startsWith('workbench.view.extension.')) {
-				continue;
-			}
-			ordered.push(item.id);
-		}
+		const rail = stored.filter(item => item.id !== NATIVE_EXTENSIONS && item.id !== settings);
 		for (const id of core) {
-			if (ordered.includes(id)) {
-				continue;
-			}
-			ordered.splice(this.coreInsertIndex(ordered, id, core), 0, id);
-			if (!byId.has(id)) {
-				byId.set(id, { id, pinned: true, visible: true });
+			if (!rail.some(item => item.id === id)) {
+				rail.splice(this.coreInsertIndex(rail.map(item => item.id), id, core), 0, { id, pinned: true, visible: true });
 			}
 		}
-		for (const pin of windowPins) {
-			if (
-				!sidebar.includes(pin.id)
-				|| RAIL.includes(pin.id)
-				|| pin.id === settings
-				|| pin.id === NATIVE_EXTENSIONS
-				|| !pin.id.startsWith('workbench.view.extension.')
-				|| pin.pinned === false
-				|| ordered.includes(pin.id)
-			) {
-				continue;
-			}
-			ordered.push(pin.id);
-			byId.set(pin.id, { id: pin.id, pinned: true, visible: pin.visible !== false });
+		const last = stored.find(item => item.id === settings);
+		if (last) {
+			rail.push(last);
+		} else if (sidebar.includes(settings)) {
+			rail.push({ id: settings, pinned: true, visible: true });
 		}
-		if (sidebar.includes(settings)) {
-			ordered.push(settings);
-			if (!byId.has(settings)) {
-				byId.set(settings, { id: settings, pinned: true, visible: true });
-			}
+		if (rail.length !== stored.length || rail.some((item, index) => item.id !== stored[index].id)) {
+			this.storePins(ACTIVITY_PINS, rail);
 		}
-		const rail = ordered.map((id, index) => {
-			const state = byId.get(id) ?? { id, pinned: true, visible: true };
-			return { id, pinned: state.pinned, visible: state.visible, order: index };
-		});
+
+		const auxiliary = this.views.getViewContainersByLocation(ViewContainerLocation.AuxiliaryBar).map(container => container.id);
 		const chat = [
 			...auxiliary.filter(id => id === CHAT),
 			...auxiliary.filter(id => id !== CHAT),
 		];
-		this.storePins(ACTIVITY_PINS, rail);
 		this.storePins(AUXILIARY_PINS, chat.map((id, index) => ({
 			id,
 			pinned: id === CHAT,
 			visible: id === CHAT,
 			order: index,
 		})));
-		this.panes.setWindowPinnedViewContainers(ViewContainerLocation.Sidebar, rail.map(({ id, pinned, order }) => ({
-			id,
-			pinned,
-			order,
-		})));
-		this.panes.setWindowPinnedViewContainers(ViewContainerLocation.AuxiliaryBar, chat.map((id, index) => ({
-			id,
-			pinned: id === CHAT,
-			order: index,
-		})));
-	}
-
-	/** Prefere o estado da janela se já tiver o núcleo; senão o perfil; senão lista vazia (1ª vez). */
-	private pickRailSeed(
-		previous: Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }>,
-		windowPins: Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }>,
-		core: readonly string[],
-	): Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }> {
-		if (windowPins.some(item => core.includes(item.id))) {
-			return windowPins;
-		}
-		if (previous.some(item => core.includes(item.id))) {
-			return previous;
-		}
-		return [];
 	}
 
 	/** Insere um id do núcleo na posição relativa da lista RAIL, antes dos extras. */
@@ -677,22 +619,21 @@ export class WorkspaceAgentShellContribution extends Disposable implements IWork
 		return pos;
 	}
 
-	private readPins(key: string): Array<{ id: string; pinned?: boolean; visible?: boolean; order?: number }> {
-		const raw = this.storage.get(key, StorageScope.PROFILE)
-			?? this.storage.get(key, StorageScope.WORKSPACE)
-			?? '[]';
+	private readPins(key: string): IStoredPin[] {
 		try {
-			const parsed = JSON.parse(raw);
+			const parsed = JSON.parse(this.storage.get(key, StorageScope.PROFILE, '[]'));
 			return Array.isArray(parsed) ? parsed : [];
 		} catch {
 			return [];
 		}
 	}
 
-	private storePins(key: string, value: readonly { id: string; pinned: boolean; visible: boolean; order: number }[]): void {
-		const text = JSON.stringify(value);
-		this.storage.store(key, text, StorageScope.PROFILE, StorageTarget.USER);
-		this.storage.store(key, text, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+	/**
+	 * Grava só no perfil, que é próprio de cada espaço. O editor apaga a cópia do workspace a cada início
+	 * (`shareProfilePinnedViewContainersUnlessNamedLayoutActive`): com ela, a barra gravaria ali e a escolha se perderia.
+	 */
+	private storePins(key: string, value: readonly IStoredPin[]): void {
+		this.storage.store(key, JSON.stringify(value), StorageScope.PROFILE, StorageTarget.USER);
 	}
 
 	private async closeWelcome(): Promise<void> {
